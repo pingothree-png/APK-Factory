@@ -1,0 +1,87 @@
+name: APK Factory
+
+on:
+  push:
+    paths:
+      - 'uploads/*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Extract project
+        shell: bash
+        run: |
+          ZIP=$(git log -1 --format= --name-only --diff-filter=AM -- 'uploads/*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            ZIP=$(git ls-files 'uploads/*.zip' | tail -n 1)
+          fi
+          test -f "$ZIP"
+          NAME=$(basename "$ZIP" .zip)
+          echo "APP_NAME=$NAME" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/project"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/project"
+
+          ROOT=$(find "$RUNNER_TEMP/project" -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+          test -n "$ROOT"
+          echo "PROJECT_DIR=$(dirname "$ROOT")" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Collect APK
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          APK=$(find "$PROJECT_DIR" -path '*/build/outputs/apk/*' -name '*.apk' | head -n 1)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/output/$APP_NAME.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}
+          path: output/*.apk
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "build-${{ github.run_id }}-${{ github.run_attempt }}" \
+            "output/$APP_NAME.apk" \
+            --title "$APP_NAME" \
+            --notes "Automatically compiled by APK Factory"
