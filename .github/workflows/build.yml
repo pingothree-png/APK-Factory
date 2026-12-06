@@ -60,13 +60,41 @@ jobs:
             gradle assembleDebug --no-daemon
           fi
 
-      - name: Collect APK
+      - name: Sign APK with permanent key
         shell: bash
+        env:
+          APK_KEYSTORE: ${{ secrets.APK_KEYSTORE }}
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/output"
+          if [ -z "$APK_KEYSTORE" ]; then
+            echo "ERROR: APK_KEYSTORE secret is missing."
+            exit 1
+          fi
+
+          KEY="$RUNNER_TEMP/factory.keystore"
+          umask 077
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$APK_KEYSTORE" | base64 --decode > "$KEY"
+
           APK=$(find "$PROJECT_DIR" -path '*/build/outputs/apk/*' -name '*.apk' | head -n 1)
           test -n "$APK"
-          cp "$APK" "$GITHUB_WORKSPACE/output/$APP_NAME.apk"
+
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SIGNER=$(find "$SDK/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -x "$SIGNER"
+
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          OUTPUT="$GITHUB_WORKSPACE/output/$APP_NAME.apk"
+
+          "$SIGNER" sign \
+            --ks "$KEY" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --v4-signing-enabled false \
+            --out "$OUTPUT" \
+            "$APK"
+
+          "$SIGNER" verify --verbose --print-certs "$OUTPUT"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -81,4 +109,4 @@ jobs:
           gh release create "build-${{ github.run_id }}-${{ github.run_attempt }}" \
             "output/$APP_NAME.apk" \
             --title "$APP_NAME" \
-            --notes "Automatically compiled by APK Factory"
+            --notes "Automatically compiled and signed by APK Factory"
