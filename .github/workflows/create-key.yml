@@ -1,0 +1,41 @@
+name: Create Permanent Signing Key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate Signing Key
+        run: |
+          mkdir -p keys
+          keytool -genkeypair \
+            -keystore keys/factory.keystore \
+            -storetype JKS \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 36500 \
+            -dname "CN=APK Factory,O=Personal,C=TW"
+
+          base64 -w 0 keys/factory.keystore > keys/KEY_BASE64.txt
+
+      - name: Export Signing Key
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK-Factory-Key
+          path: keys/
+          retention-days: 1
